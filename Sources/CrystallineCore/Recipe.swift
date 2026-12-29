@@ -30,7 +30,7 @@ public struct Recipe: Codable, Equatable, Sendable {
     public static let controls: [Control] = [
         .init(key: "exposure", range: -2...2, home: 0, help: "stops of light on the film, on top of the automatic meter. Positive is brighter. Use it to place the subject, not the average.", path: \.exposure),
         .init(key: "overexpose", range: -1...3, home: 0, help: "extra light printed back to normal: deeper blacks and slightly stronger grain. Below 0: greyer, flatter shadows and softer grain. Overall brightness stays. Slide film reacts much more strongly.", path: \.overexpose),
-        .init(key: "push", range: -1...2, home: 0, help: "push development in stops: greyer, flatter shadows. Below 0 (pull): deeper blacks and slightly stronger grain. Overall brightness stays.", path: \.push),
+        .init(key: "push", range: -1...2, home: 0, help: "push development in stops: more contrast, stronger grain, darker shadows. Below 0 (pull): softer contrast, finer grain, more open shadows. Middle tones stay as bright.", path: \.push),
         .init(key: "brightness", range: -1.5...1.5, home: 0, help: "print brightness in stops, after the film. Positive is brighter.", path: \.printExposure),
         .init(key: "contrast", range: 0.6...1.5, home: 1, help: "print contrast multiplier.", path: \.contrast),
         .init(key: "highlights", range: -1.5...1.5, home: 0, help: "stops. Negative recovers skies, positive opens them.", path: \.highlights),

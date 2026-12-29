@@ -124,7 +124,7 @@ struct Inspector: View {
                 }
                 Group_("Film", tip: "How the film is exposed and developed.") {
                     Dial("Overexpose", model.binding(\.overexpose), -2...4, home: 0, .stops, tip: "Gives the film more light, then prints it back to normal, so the photo stays about as bright. Right gives deeper blacks and slightly stronger grain. Left gives greyer, flatter shadows and softer grain. Slide film reacts much more strongly.\nTo make the photo brighter or darker, use Exposure, under Light.")
-                    Dial("Push / pull", model.binding(\.push), -2...3, home: 0, .stops, tip: "Right is pushing: the film gets less light and develops for longer, which leaves the shadows greyer and flatter. Left is pulling, for deeper blacks and slightly stronger grain. The photo stays about as bright.")
+                    Dial("Push / pull", model.binding(\.push), -2...3, home: 0, .stops, tip: "Right is pushing: the film gets less light and develops for longer, for more contrast, stronger grain and darker shadows. Left is pulling: softer contrast, finer grain and more open shadows. The middle tones stay about as bright.\nContrast, under Print, leaves the film itself alone.")
                     Dial("Halation", model.binding(\.halation), 0...6, home: 1, .percent, tip: "The glow around bright things, from light bouncing off the back of the film. Its colour and strength depend on the film.\nSoft lens, under Light, glows the same way on any film.")
                     Dial("Halation spread", model.binding(\.halationSize), 0.4...4, home: 1, .times, tip: "How far the glow reaches. Halation sets how strong it is.")
                     if s.stock.layerCount == 3 {

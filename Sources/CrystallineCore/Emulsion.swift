@@ -28,7 +28,8 @@ struct Emulsion {
     let exposureRows: [SIMD3<Double>]
     let dyeRows: [SIMD3<Double>]
     let couplingRows: [SIMD3<Double>]
-    let refStops: Double
+    /// Extra light the film gets, and the exposure that prints as mid grey.
+    private(set) var refStops: Double
     private(set) var refDensity = SIMD3<Double>(repeating: 0)
     private(set) var gain = SIMD3<Double>(repeating: 1)
 
@@ -41,20 +42,23 @@ struct Emulsion {
         func v3(_ a: [Double], _ fallback: Double = 0) -> SIMD3<Double> {
             SIMD3(a.count > 0 ? a[0] : fallback, a.count > 1 ? a[1] : fallback, a.count > 2 ? a[2] : fallback)
         }
-        latitude = v3(stock.latitude, 8) * max(0.5, 1 - 0.09 * s.push)
-        dmax = v3(stock.dmax, 2.2) * (1 + 0.04 * s.push)
+        // Longer development brings in the slower crystals and gives each one more dye.
+        let quicker = max(0.5, 1 - 0.05 * s.push), denser = max(0.5, 1 + 0.10 * s.push)
+        latitude = v3(stock.latitude, 8) * quicker
+        dmax = v3(stock.dmax, 2.2) * denser
         sizeSigma = (stock.sizeSpread * s.grainVariation).held(0.02...2)
         sizeSpeed = stock.sizeSpeed
         cloud = Emulsion.cloudRadius(s)
         midStops = stock.midStops
-        refStops = s.overexpose - s.push
+        refStops = s.overexpose
 
         exposureRows = Emulsion.exposureMatrix(stock)
         let k = stock.dyeImpurity
         dyeRows = layers == 1
             ? [SIMD3(1, 0, 0), SIMD3(1, 0, 0), SIMD3(1, 0, 0)]
             : [SIMD3(1, 0.05 * k, 0.0), SIMD3(0.10 * k, 1, 0.05 * k), SIMD3(0.04 * k, 0.16 * k, 1)]
-        let c = stock.coupling * s.coupling, a = stock.adjacency * s.adjacency
+        // By-products follow how far development has gone, not how much dye that made. Otherwise they would undo a push.
+        let held = quicker / denser, c = stock.coupling * s.coupling * held, a = stock.adjacency * s.adjacency * held
         couplingRows = layers == 1
             ? [SIMD3(a, 0, 0), SIMD3(0, 0, 0), SIMD3(0, 0, 0)]
             : [SIMD3(a, c * 0.55, c * 0.35), SIMD3(c * 0.45, a, c * 0.45), SIMD3(c * 0.35, c * 0.55, a)]   // equal sums keep greys neutral
@@ -68,6 +72,19 @@ struct Emulsion {
                 midStops = (lo + hi) / 2
                 if neutral(0).y > 0.80 { lo = midStops } else { hi = midStops }
             }
+        }
+        if s.push != 0 {
+            // A pushed film gets as much less light as its longer development makes up for in mid grey.
+            // It is printed like the normal film, so the contrast it gained shows, and so do the shadows it lost.
+            var plain = s; plain.push = 0
+            let normal = Emulsion(plain), target = normal.neutral(normal.refStops).sum(), sign = isSlide ? -1.0 : 1
+            var lo = refStops - 12, hi = refStops + 12
+            for _ in 0..<40 {
+                refStops = (lo + hi) / 2
+                if (neutral(refStops).sum() - target) * sign > 0 { hi = refStops } else { lo = refStops }
+            }
+            refDensity = neutral(refStops); gain = normal.gain
+            return
         }
         refDensity = neutral(refStops)
         let slope = (neutral(refStops + 1) - neutral(refStops - 1)) / 2
