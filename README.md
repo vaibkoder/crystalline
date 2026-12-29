@@ -88,9 +88,9 @@ The build script above makes `crystalline-cli` too. `-o` replaces an existing fi
 
 Claude looks at every photo and picks one look for the set. Then it chooses the film, paper, exposure, contrast, white balance, colour and grain for each photo. Crystalline develops small test prints, Claude compares them with the originals and corrects its choices, and Crystalline exports the finished photos. You also get a before-and-after sheet and a `plan.json` with every choice and the reason for it. `auto` never overwrites a file. `plan.json` lists where your photos are, including your Mac user name, so check it before you share it.
 
-![The same photo twice on one film: on its own the sky is blown out to white, and with the AI's settings the sky keeps its cream colour and the power lines show](docs/images/ai-look.jpg)
+![The same photo twice on one film: on its own the sky is blown out to white, and with the AI's settings the sky turns peach and grey with visible clouds, the blues soften and the grain is stronger](docs/images/ai-look.jpg)
 
-*One photo, one film. On its own, the film burns out the sky. Working from the photo, an AI held back the highlights, lifted the shadows, calmed the halation and cooled the print slightly. The film is a personal one, adapted from Ritchie Roesch's [Pacific Blues](https://fujixweekly.com/2022/12/06/pacific-blues-fujifilm-x-t5-x-trans-v-film-simulation-recipe/) camera recipe, and isn't included.*
+*One photo, one film. On its own, the film burns out the sky. With settings chosen by an AI, the clouds come back, the blues fade like an old print, and the grain is stronger and less colourful. The film is a personal one, adapted from Ritchie Roesch's [Pacific Blues](https://fujixweekly.com/2022/12/06/pacific-blues-fujifilm-x-t5-x-trans-v-film-simulation-recipe/) camera recipe, and isn't included.*
 
 - `--look "TEXT"` describes what you want. Without it, Claude uses your taste, or its own judgement.
 - `.build/release/crystalline-cli taste "warm skin, never faded blacks"` saves a lasting preference. Adjustments you have made in the app count as well, and films you saved there can be chosen. `--no-taste` ignores all three.
