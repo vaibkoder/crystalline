@@ -195,7 +195,9 @@ public struct ClaudeAPI: Printer {
 public struct AutoDevelop {
     public struct Shot {
         public let number: Int, url: URL, loader: PhotoLoader, reading: PhotoReading
-        public init(number: Int, url: URL) throws { self.number = number; self.url = url; loader = try PhotoLoader(url: url); reading = try PhotoReading(loader) }
+        public init(number: Int, url: URL, raw: RawMode = .linear) throws { self.number = number; self.url = url; loader = try PhotoLoader(url: url); reading = try PhotoReading(loader, raw: raw) }
+        /// What a recipe for this photo should say about RAW.
+        public var raw: String? { reading.isRaw ? reading.rawMode.rawValue : nil }
     }
     public var brief: Brief
     public var base = DevelopSettings()
@@ -223,7 +225,7 @@ public struct AutoDevelop {
             var pieces = opening
             for s in group { pieces += [.text(label(s)), .picture(try Preview.jpeg(Preview.original(s.url, long: 1100)))] }
             pieces.append(.text("Write one recipe for each of photos \(range.lowerBound) to \(range.upperBound)."))
-            var plan = try ask(printer, pieces, range)
+            var plan = try ask(printer, pieces, group)
 
             for round in 0..<reviews {
                 log(round == 0 ? "Developing test prints and checking them…" : "Checking again…")
@@ -233,11 +235,12 @@ public struct AutoDevelop {
                 let write = JSONEncoder(); write.outputFormatting = .sortedKeys
                 for (s, r) in zip(group, plan.recipes) {
                     let pair = try Preview.comparison(s.url, s.loader, r.settings(stocks: brief.stocks, base: base), engine: engine, height: 760, detail: true)
-                    look += [.text("\(label(s))\nRecipe: \(String(decoding: try write.encode(r), as: UTF8.self))"), .picture(try Preview.jpeg(pair))]
+                    var written = r; written.raw = nil          // not the AI's to choose
+                    look += [.text("\(label(s))\nRecipe: \(String(decoding: try write.encode(written), as: UTF8.self))"), .picture(try Preview.jpeg(pair))]
                     s.loader.forget()
                 }
                 look.append(.text("Return the full set of recipes for photos \(range.lowerBound) to \(range.upperBound), including the ones you didn't change."))
-                let next = try ask(printer, look, range)
+                let next = try ask(printer, look, group)
                 let changed = zip(plan.recipes, next.recipes).filter { a, b in a.stock != b.stock || a.paper != b.paper || a.format != b.format || Recipe.controls.contains { abs(a.value($0) - b.value($0)) > 0.005 } }.count
                 plan = next
                 log(changed == 0 ? "The prints were right the first time." : "Corrected \(changed) of \(group.count).")
@@ -250,10 +253,12 @@ public struct AutoDevelop {
         return out
     }
 
-    private func ask(_ printer: Printer, _ pieces: [Piece], _ range: ClosedRange<Int>) throws -> Plan {
-        let schema = Plan.schema(stocks: brief.stocks)
+    private func ask(_ printer: Printer, _ pieces: [Piece], _ group: [Shot]) throws -> Plan {
+        let schema = Plan.schema(stocks: brief.stocks), range = group.first!.number...group.last!.number
         func once(_ p: [Piece]) throws -> Plan {
-            try JSONDecoder().decode(Plan.self, from: printer.ask(system: brief.instructions, pieces: p, schema: schema)).checked(for: range, stocks: brief.stocks)
+            var plan = try JSONDecoder().decode(Plan.self, from: printer.ask(system: brief.instructions, pieces: p, schema: schema))
+            for i in plan.recipes.indices { plan.recipes[i].raw = group.first { $0.number == plan.recipes[i].photo }?.raw }
+            return try plan.checked(for: range, stocks: brief.stocks)
         }
         do { return try once(pieces) } catch let e as EngineError where e.localizedDescription.hasPrefix("Photo ") {
             // The schema can't express "exactly one each", so say what was wrong and ask once more.

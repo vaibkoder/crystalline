@@ -27,9 +27,9 @@ struct Dial: View {
     let range: ClosedRange<Double>
     var home: Double
     var units: Units = .plain
-    var tip = ""
+    let tip: String
 
-    init(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, home: Double, _ units: Units, tip: String = "") {
+    init(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, home: Double, _ units: Units, tip: String) {
         self.title = title; _value = value; self.range = range; self.home = home; self.units = units; self.tip = tip
     }
 
@@ -45,16 +45,18 @@ struct Dial: View {
             Slider(value: $value, in: range).controlSize(.mini).labelsHidden()
                 .accessibilityLabel(title).accessibilityValue(units.text(value))
         }
-        .help(tip.isEmpty ? "Double-click the name to reset" : tip + "\nDouble-click the name to reset.")
+        .help(tip + "\nDouble-click the name to reset.")
     }
 }
 
 struct Group_<Content: View>: View {
     let title: String
+    let tip: String, note: String?
     @AppStorage private var open: Bool
     @ViewBuilder let content: Content
-    init(_ title: String, open: Bool = true, @ViewBuilder content: () -> Content) {
-        self.title = title; self.content = content()
+    /// `note` shows beside the title while the section is closed.
+    init(_ title: String, open: Bool = true, tip: String, note: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title; self.tip = tip; self.note = note; self.content = content()
         _open = AppStorage(wrappedValue: open, "section.\(title)")
     }
     var body: some View {
@@ -63,9 +65,10 @@ struct Group_<Content: View>: View {
                 HStack {
                     Text(title).font(.system(size: 12, weight: .semibold))
                     Spacer()
+                    if let note, !open { Text(note).font(.system(size: 11)).foregroundStyle(.secondary) }
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.tertiary).rotationEffect(.degrees(open ? 90 : 0))
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            }.buttonStyle(.plain).help(tip)
             if open { content }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
@@ -77,6 +80,7 @@ struct Choice<T: Hashable>: View {
     let title: String
     @Binding var value: T
     let options: [(T, String)]
+    let tip: String
     var body: some View {
         HStack {
             Text(title).font(.system(size: 11)).foregroundStyle(.secondary)
@@ -84,6 +88,7 @@ struct Choice<T: Hashable>: View {
             Picker(title, selection: $value) { ForEach(options, id: \.0) { Text($0.1).tag($0.0) } }
                 .labelsHidden().controlSize(.small).frame(maxWidth: 160)
         }
+        .contentShape(Rectangle()).help(tip)
     }
 }
 
@@ -94,62 +99,76 @@ struct Inspector: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
-                Group_("Light") {
-                    Choice(title: "White balance", value: model.binding(\.whiteBalance), options: WhiteBalanceMode.allCases.map { ($0, $0 == .film ? "Film's (\(Int(s.stock.balance)) K)" : $0.title) })
+                Group_("Light", tip: "The light that reaches the film, before any film is involved.") {
+                    Choice(title: "White balance", value: model.binding(\.whiteBalance), options: WhiteBalanceMode.allCases.map { ($0, $0 == .film ? "Film's (\(Int(s.stock.balance)) K)" : $0.title) },
+                           tip: "Which light counts as white.\nAs shot: what your camera chose.\nFilm's: the light this film was made for, so other light keeps its colour, as it would on real film.\nCustom: set it yourself.")
                     if s.whiteBalance == .custom {
-                        Dial("Temperature", model.binding(\.temperature), 2000...12000, home: 5500, .kelvin, tip: "The colour of light that should look neutral.")
-                        Dial("Tint", model.binding(\.tint), -100...100, home: 0, .plain)
+                        Dial("Temperature", model.binding(\.temperature), 2000...12000, home: 5500, .kelvin, tip: "The colour of light that should look neutral. Right makes the photo warmer, left cooler.")
+                        Dial("Tint", model.binding(\.tint), -100...100, home: 0, .plain, tip: "Corrects a green or magenta cast in the light. Right is more magenta, left more green.")
                     }
                     Toggle("Meter automatically", isOn: model.binding(\.autoMeter)).font(.system(size: 11)).controlSize(.small)
-                    Dial("Exposure", model.binding(\.exposure), -4...4, home: 0, .stops, tip: "Light reaching the film, in stops.")
-                    Dial("Light sources", model.binding(\.lightBoost), 0...4, home: 1, .percent, tip: "Restores brightness the sensor clipped, which feeds halation.")
-                    Dial("Soft lens", model.binding(\.lensSoftness), 0...2, home: 0, .percent, tip: "A diffusion filter on the lens. Highlights glow, detail softens and shadows turn misty, whichever film you use.")
+                        .help("Picks a starting exposure from the photo, like a camera's light meter. Exposure then adds to it. Turn it off to use the light exactly as recorded, for example to keep a series consistent.")
+                    Dial("Exposure", model.binding(\.exposure), -4...4, home: 0, .stops, tip: "Makes the photo brighter or darker by changing the light that reaches the film, in stops. Start here if a photo is too dark or too bright.\nOverexpose, under Film, changes the film's character but keeps the brightness. Brightness, under Print, works after the film.")
+                    Dial("Light sources", model.binding(\.lightBoost), 0...4, home: 1, .percent, tip: "Cameras cut off very bright lights. This gives lamps, sun and reflections their strength back, so they glow on film. It mostly shows through halation.")
+                    Dial("Soft lens", model.binding(\.lensSoftness), 0...2, home: 0, .percent, tip: "A diffusion filter on the lens. Highlights glow, detail softens and shadows turn misty, whichever film you use.\nSoftness, under Grain, only changes the grain.")
                 }
-                Group_("Grain") {
-                    Dial("Amount", model.binding(\.grainAmount), 0...3, home: 1, .percent, tip: "How strongly grain prints. Instant.")
-                    Dial("Crystal size", model.binding(\.grainSize), 0.6...4, home: 1, .times, tip: "Bigger crystals are coarser and quicker to simulate.")
+                Group_("Grain", tip: "The crystals that make up the picture.") {
+                    Dial("Amount", model.binding(\.grainAmount), 0...3, home: 1, .percent, tip: "How strongly the grain shows. The crystals stay the same size. For coarser grain, use Crystal size.")
+                    Dial("Crystal size", model.binding(\.grainSize), 0.6...4, home: 1, .times, tip: "Bigger crystals make coarser grain, like a faster film, and are quicker to develop. For the same grain but fainter or stronger, use Amount.")
                     if s.stock.layerCount == 3 {
                         Dial("Colour in grain", model.binding(\.colorGrain), 0...1.5, home: 1, .percent, tip: "0% makes the grain grey, like black and white film.")
                     }
-                    Dial("Softness", model.binding(\.grainSoftness), 0.5...1.6, home: 1, .percent, tip: "Size of the dye cloud around each crystal.")
-                    Dial("Irregularity", model.binding(\.grainVariation), 0...2, home: 1, .percent, tip: "Low is modern, even crystals. High is old-fashioned and clumpy.")
-                    Button("New Grain Pattern") { model.settings.seed &+= 1 }.controlSize(.small)
+                    Dial("Softness", model.binding(\.grainSoftness), 0.5...1.6, home: 1, .percent, tip: "Size of the dye cloud around each crystal. Low is a little crisper, high a little smoother. Judge it at 100%.")
+                    Dial("Irregularity", model.binding(\.grainVariation), 0...2, home: 1, .percent, tip: "How much the crystals vary in size. Low is modern and even. High is old-fashioned and clumpy.")
+                    Button("New Grain Pattern") { model.settings.seed &+= 1 }.controlSize(.small).help("Scatters the crystals differently, like the next frame on the roll. The look stays the same.")
                 }
-                Group_("Film") {
-                    Dial("Overexpose", model.binding(\.overexpose), -2...4, home: 0, .stops, tip: "Give the film more light and print it back to normal. Finer grain and softer colour.")
-                    Dial("Push / pull", model.binding(\.push), -2...3, home: 0, .stops, tip: "Underexpose and develop longer: more contrast and grain, fewer shadows.")
-                    Dial("Halation", model.binding(\.halation), 0...6, home: 1, .percent, tip: "Light bouncing off the back of the film.")
-                    Dial("Halation spread", model.binding(\.halationSize), 0.4...4, home: 1, .times)
+                Group_("Film", tip: "How the film is exposed and developed.") {
+                    Dial("Overexpose", model.binding(\.overexpose), -2...4, home: 0, .stops, tip: "Gives the film more light, then prints it back to normal, so the photo stays about as bright. Right gives deeper blacks and slightly stronger grain. Left gives greyer, flatter shadows and softer grain. Slide film reacts much more strongly.\nTo make the photo brighter or darker, use Exposure, under Light.")
+                    Dial("Push / pull", model.binding(\.push), -2...3, home: 0, .stops, tip: "Right is pushing: the film gets less light and develops for longer, which leaves the shadows greyer and flatter. Left is pulling, for deeper blacks and slightly stronger grain. The photo stays about as bright.")
+                    Dial("Halation", model.binding(\.halation), 0...6, home: 1, .percent, tip: "The glow around bright things, from light bouncing off the back of the film. Its colour and strength depend on the film.\nSoft lens, under Light, glows the same way on any film.")
+                    Dial("Halation spread", model.binding(\.halationSize), 0.4...4, home: 1, .times, tip: "How far the glow reaches. Halation sets how strong it is.")
                     if s.stock.layerCount == 3 {
-                        Dial("Colour separation", model.binding(\.coupling), 0...2, home: 1, .percent, tip: "Chemistry between layers that makes colour purer.")
+                        Dial("Colour separation", model.binding(\.coupling), 0...2, home: 1, .percent, tip: "Chemistry between the film's layers that makes colours purer. It acts while the film develops. Saturation, under Colour, acts evenly on the finished print.")
                     }
-                    Dial("Edge effect", model.binding(\.adjacency), 0...3, home: 1, .percent, tip: "Developer running out along edges, which adds bite.")
+                    Dial("Edge effect", model.binding(\.adjacency), 0...3, home: 1, .percent, tip: "Developer running out along edges, which adds bite. Scan sharpening, under Print, is finer and sharpens the grain too.")
                 }
-                Group_("Match a picture") { MatchPanel(model: model) }
-                Group_("More light") { MoreLight(model: model) }
-                Group_("Colour") {
-                    Dial("Warmth", model.binding(\.warmth), -1.5...1.5, home: 0, .stops)
-                    Dial("Green – magenta", model.binding(\.printTint), -1.5...1.5, home: 0, .stops)
-                    if s.stock.layerCount == 3 { Dial("Saturation", model.binding(\.saturation), 0...2, home: 1, .percent) }
-                    Dial("Red light", model.binding(\.red), -1...1, home: 0, .stops, tip: "Printer lights, in stops.")
-                    Dial("Green light", model.binding(\.green), -1...1, home: 0, .stops)
-                    Dial("Blue light", model.binding(\.blue), -1...1, home: 0, .stops)
+                Group_("Match a picture", tip: "Copy the look of a picture you like.") { MatchPanel(model: model) }
+                Group_("More light", tip: "Light the film sees besides the photo: a second photo or a leak.") { MoreLight(model: model) }
+                Group_("Colour", tip: "Colour balance of the print, after the film is developed.") {
+                    Dial("Warmth", model.binding(\.warmth), -1.5...1.5, home: 0, .stops, tip: "Right is more golden, left is bluer. This tints the finished print. White balance, under Light, changes what the film sees.")
+                    Dial("Green – magenta", model.binding(\.printTint), -1.5...1.5, home: 0, .stops, tip: "Left is greener, right is more magenta. Handy for a cast that Warmth can't fix.")
+                    if s.stock.layerCount == 3 { Dial("Saturation", model.binding(\.saturation), 0...2, home: 1, .percent, tip: "How strong the colours are. 0% is black and white.") }
+                    Dial("Red light", model.binding(\.red), -1...1, home: 0, .stops, tip: "Fine control of one colour. Right adds red, left adds cyan. Try Warmth first.")
+                    Dial("Green light", model.binding(\.green), -1...1, home: 0, .stops, tip: "Fine control of one colour. Right adds green, left adds magenta.")
+                    Dial("Blue light", model.binding(\.blue), -1...1, home: 0, .stops, tip: "Fine control of one colour. Right adds blue, left adds yellow.")
                 }
-                Group_("Print") {
-                    Choice(title: "Paper", value: model.binding(\.paperID), options: PrintPaper.all.map { ($0.id, $0.name) })
-                    Dial("Brightness", model.binding(\.printExposure), -3...3, home: 0, .stops)
-                    Dial("Contrast", model.binding(\.contrast), 0.4...2, home: 1, .percent)
-                    Dial("Highlights", model.binding(\.highlights), -2...2, home: 0, .stops)
-                    Dial("Shadows", model.binding(\.shadows), -2...2, home: 0, .stops)
-                    Dial("Fade", model.binding(\.fade), 0...1, home: 0, .percent)
-                    Dial("Scan sharpening", model.binding(\.sharpen), 0...1, home: 0.15, .percent)
+                Group_("Print", tip: "How the developed film becomes a picture.") {
+                    Choice(title: "Paper", value: model.binding(\.paperID), options: PrintPaper.all.map { ($0.id, $0.name) }, tip: "What the film is printed on. Each has its own contrast, colour and depth of black.")
+                    Dial("Brightness", model.binding(\.printExposure), -3...3, home: 0, .stops, tip: "Makes the finished print brighter or darker. The film has already been developed, so this is like printing it lighter or darker. Exposure, under Light, changes what the film records.")
+                    Dial("Contrast", model.binding(\.contrast), 0.4...2, home: 1, .percent, tip: "The difference between light and dark in the print. Higher also makes grain stand out.")
+                    Dial("Highlights", model.binding(\.highlights), -2...2, home: 0, .stops, tip: "Only the bright parts. Left brings back a pale sky, right brightens it.")
+                    Dial("Shadows", model.binding(\.shadows), -2...2, home: 0, .stops, tip: "Only the dark parts. Right opens them up, left deepens them.")
+                    Dial("Fade", model.binding(\.fade), 0...1, home: 0, .percent, tip: "Turns blacks grey and whites slightly dull, like an old print.")
+                    Dial("Scan sharpening", model.binding(\.sharpen), 0...1, home: 0.15, .percent, tip: "Sharpens the finished scan, grain included.")
                 }
-                Group_("Frame and scan") {
-                    Choice(title: "Film size", value: model.binding(\.format), options: FilmFormat.allCases.map { ($0, $0.title) })
-                    Choice(title: "Border", value: model.binding(\.border), options: FilmBorder.allCases.map { ($0, $0.title) })
-                    Choice(title: "Crop", value: model.binding(\.aspect), options: CropAspect.allCases.map { ($0, $0.title) })
-                    Choice(title: "Scan size", value: model.binding(\.scanSize), options: [(0, "Same as photo"), (2048, "2048 px"), (3000, "3000 px"), (4000, "4000 px"), (6000, "6000 px"), (8000, "8000 px")])
+                Group_("Frame and scan", tip: "The piece of film, and the picture you get from it.") {
+                    Choice(title: "Film size", value: model.binding(\.format), options: FilmFormat.allCases.map { ($0, $0.title) }, tip: "How big the piece of film is. The same photo on bigger film has finer grain and takes longer to develop. Your photo isn't cropped.")
+                    Choice(title: "Border", value: model.binding(\.border), options: FilmBorder.allCases.map { ($0, $0.title) }, tip: "Shows the edge of the film around the photo.")
+                    Choice(title: "Crop", value: model.binding(\.aspect), options: CropAspect.allCases.map { ($0, $0.title) }, tip: "Shape of the photo, cut from the middle.")
+                    Choice(title: "Scan size", value: model.binding(\.scanSize), options: [(0, "Same as photo"), (2048, "2048 px"), (3000, "3000 px"), (4000, "4000 px"), (6000, "6000 px"), (8000, "8000 px")], tip: "Long side of the finished picture. The grain on the film stays the same, but a bigger scan shows it in more detail.")
                     Text("Bigger film means finer grain and more crystals to develop.").font(.system(size: 10)).foregroundStyle(.tertiary).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if model.usesRaw {
+                    Group_("Advanced", open: false, tip: "How RAW photos are read. Most photos never need this.", note: s.rawMode == .linear ? nil : s.rawMode.title) {
+                        Picker("RAW", selection: model.binding(\.rawMode)) { ForEach(RawMode.allCases, id: \.self) { Text($0.title).tag($0) } }
+                            .pickerStyle(.segmented).labelsHidden().controlSize(.small).contentShape(Rectangle())
+                            .help("""
+                                Who handles a RAW photo before the film does.
+                                Linear RAW, the normal one: the film gets the camera's own light, untouched. It's closest to real film, but very bright skies can burn out to white.
+                                macOS RAW: Apple finishes the photo first. It calms bright skies, lifts shadows and sharpens, then the film goes on top.
+                                Sliders set for one mode rarely suit the other, so expect to adjust them after switching.
+                                """)
+                    }
                 }
             }
         }
@@ -171,14 +190,16 @@ struct MatchPanel: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(m.references.count > 1 ? "\(m.references.count) pictures" : m.references[0].lastPathComponent).font(.system(size: 11)).lineLimit(1).truncationMode(.middle)
                         Text("Closest film: \(m.match.target.stock.name)").font(.system(size: 10)).foregroundStyle(.secondary)
-                        Toggle("Colour", isOn: flag(\.colour)); Toggle("Tone", isOn: flag(\.tone)); Toggle("Grain", isOn: flag(\.grain))
+                        Toggle("Colour", isOn: flag(\.colour)).help("Take the picture's colours.")
+                        Toggle("Tone", isOn: flag(\.tone)).help("Take its brightness and contrast.")
+                        Toggle("Grain", isOn: flag(\.grain)).help("Take its grain.")
                     }.font(.system(size: 11)).controlSize(.mini)
                 }
-                Dial("Strength", Binding(get: { m.strength }, set: { v in model.updateMatch { $0.strength = v } }), 0...1.5, home: 1, .percent, tip: "How far to go towards the picture.")
+                Dial("Strength", Binding(get: { m.strength }, set: { v in model.updateMatch { $0.strength = v } }), 0...1.5, home: 1, .percent, tip: "How far to go towards the picture. Past 100% exaggerates its look.")
                 HStack {
-                    Button("Save as Film…") { model.showSaveStock = true }
-                    Button("Another…") { model.chooseReference() }
-                    Button("Remove") { model.removeMatch() }
+                    Button("Save as Film…") { model.showSaveStock = true }.help("Keeps this look as a film of your own, in the list on the left.")
+                    Button("Another…") { model.chooseReference() }.help("Match a different picture instead.")
+                    Button("Remove") { model.removeMatch() }.help("Takes the match off again. Your other changes stay.")
                 }.controlSize(.small)
             } else {
                 Button { model.chooseReference() } label: {
@@ -212,12 +233,12 @@ struct MoreLight: View {
                     Button("Remove") { model.settings.second = nil }.controlSize(.small)
                 }
                 Dial("Balance", part(\.balance), -4...4, home: 0, .stops, tip: "Left favours this photo, right favours the second.")
-                Dial("Size", part(\.scale), 0.3...3, home: 1, .times)
+                Dial("Size", part(\.scale), 0.3...3, home: 1, .times, tip: "How big the second photo is on the frame.")
                 Dial("Across", part(\.x), -1...1, home: 0, .percent, tip: "Or hold ⌥ and drag the photo.")
                 Dial("Up and down", part(\.y), -1...1, home: 0, .percent, tip: "Or hold ⌥ and drag the photo.")
-                Dial("Turn", part(\.rotation), -180...180, home: 0, .plain)
+                Dial("Turn", part(\.rotation), -180...180, home: 0, .plain, tip: "Rotates the second photo, in degrees.")
                 HStack {
-                    Toggle("Flip", isOn: part(\.flip))
+                    Toggle("Flip", isOn: part(\.flip)).help("Mirrors the second photo left to right.")
                     Toggle("Halve exposure", isOn: part(\.halve)).help("Gives each photo half the light, as you would in a camera, so the frame isn't washed out.")
                 }.font(.system(size: 11)).controlSize(.small)
             } else {
@@ -228,11 +249,11 @@ struct MoreLight: View {
                     ForEach(model.photos.filter { $0.id != model.selection }) { p in Button(p.url.lastPathComponent) { model.addSecond(p.url) } }
                     Divider()
                     Button("Choose File…") { model.chooseSecond() }
-                }.fixedSize()
+                }.fixedSize().help("Puts a second photo on the same piece of film. Its light adds to this one's, so it shows best in the dark parts.")
                 Button("Surprise Me") { model.surprise() }.disabled(model.photos.count < 2).help("Double-exposes a random photo from the strip")
             }.controlSize(.small)
             Dial("Light leak", model.binding(\.leak), 0...1, home: 0, .percent, tip: "Stray light through the back of the camera. It reaches the film before development, so it gets grain and halation too.")
-            if model.settings.leak > 0 { Button("New Leak") { model.settings.leakSeed &+= 1 }.controlSize(.small) }
+            if model.settings.leak > 0 { Button("New Leak") { model.settings.leakSeed &+= 1 }.help("Lets the light in somewhere else.").controlSize(.small) }
         }
     }
     private func part<T>(_ k: WritableKeyPath<SecondExposure, T>) -> Binding<T> {

@@ -9,6 +9,7 @@ struct Photo: Identifiable, Equatable {
     var settings: DevelopSettings
     var thumbnail: NSImage?
     var mark: GreaseMark = .none
+    var isRaw: Bool { PhotoLoader.isRawFile(url) }
     static func == (a: Photo, b: Photo) -> Bool { a.id == b.id && a.settings == b.settings && a.thumbnail === b.thumbnail && a.mark == b.mark }
 }
 
@@ -43,7 +44,7 @@ final class AppModel: ObservableObject {
     let darkroom = Darkroom()
     let compare = Compare()
     private let proofMaker = Proofs()
-    private var clipboard: DevelopSettings?
+    private var clipboard: Photo?
     private var edits: [String: DevelopSettings] = [:]
     private var marks: [String: GreaseMark] = [:]
     private var undoStack: [UUID: [DevelopSettings]] = [:], redoStack: [UUID: [DevelopSettings]] = [:]
@@ -120,16 +121,24 @@ final class AppModel: ObservableObject {
     }
 
     func resetAll() { var s = DevelopSettings(); s.stock = settings.stock; settings = s }
-    func copySettings() { clipboard = settings }
+    /// Whether anything in the frame is a RAW, so the RAW mode matters.
+    var usesRaw: Bool { current.map { $0.isRaw || $0.settings.second.map { PhotoLoader.isRawFile(URL(fileURLWithPath: $0.path)) } == true } ?? false }
+    /// One photo's look for another, which keeps its own turn and double exposure. The RAW mode only
+    /// goes from RAW to RAW: a finished picture has no control for it, so it shouldn't pass one on.
+    private func look(of a: Photo, for b: Photo) -> DevelopSettings {
+        var s = a.settings; s.quarterTurns = b.settings.quarterTurns; s.second = b.settings.second
+        if !a.isRaw || !b.isRaw { s.rawMode = b.settings.rawMode }
+        return s
+    }
+    func copySettings() { clipboard = current }
     var canPaste: Bool { clipboard != nil && current != nil }
-    func pasteSettings() { if var c = clipboard { c.quarterTurns = settings.quarterTurns; c.second = settings.second; settings = c } }
+    func pasteSettings() { if let c = clipboard, let p = current { settings = look(of: c, for: p) } }
     func applyToAll() {
-        let s = settings
+        guard let source = current else { return }
         for i in photos.indices where photos[i].id != selection {
             undoStack[photos[i].id, default: []].append(photos[i].settings)
-            var c = s; c.quarterTurns = photos[i].settings.quarterTurns; c.second = photos[i].settings.second
             redoStack[photos[i].id] = []
-            photos[i].settings = c; remember(photos[i])
+            photos[i].settings = look(of: source, for: photos[i]); remember(photos[i])
         }
     }
     func rotate(_ turns: Int) { settings.quarterTurns = (settings.quarterTurns + turns + 4) % 4 }
@@ -198,10 +207,10 @@ final class AppModel: ObservableObject {
     func matchLook(of urls: [URL]) {
         guard let photo = current, !matching, !urls.isEmpty else { return }
         let old = match
-        let start = old?.match.original ?? photo.settings
+        var start = old?.match.original ?? photo.settings; start.rawMode = photo.settings.rawMode
         matching = true
         Task.detached(priority: .userInitiated) {
-            let result = Result { () throws -> MatchState in
+            let result = Result { [start] () throws -> MatchState in
                 let stats = try urls.map(LookStats.read)
                 let m = try LookMatch.fit(photo: photo.url, settings: start, to: stats)
                 let thumb = PhotoLoader.thumbnail(urls[0], size: 240).map { NSImage(cgImage: $0, size: .zero) }

@@ -11,6 +11,8 @@ public struct Recipe: Codable, Equatable, Sendable {
     public var stock: String
     public var paper = "scan"
     public var format = "full35"
+    /// How a RAW is read, `linear` or `macos`. The person chooses it, not the AI; nil leaves it as it was.
+    public var raw: String?
     public var numbers: [String: Double] = [:]
     /// What the photo shows and needs, in a sentence.
     public var sees = ""
@@ -27,8 +29,8 @@ public struct Recipe: Codable, Equatable, Sendable {
 
     public static let controls: [Control] = [
         .init(key: "exposure", range: -2...2, home: 0, help: "stops of light on the film, on top of the automatic meter. Positive is brighter. Use it to place the subject, not the average.", path: \.exposure),
-        .init(key: "overexpose", range: -1...3, home: 0, help: "extra light printed back to normal: finer grain, softer colour, open shadows. Overall brightness stays.", path: \.overexpose),
-        .init(key: "push", range: -1...2, home: 0, help: "push development in stops: more contrast and grain, fewer shadows.", path: \.push),
+        .init(key: "overexpose", range: -1...3, home: 0, help: "extra light printed back to normal: deeper blacks and slightly stronger grain. Below 0: greyer, flatter shadows and softer grain. Overall brightness stays. Slide film reacts much more strongly.", path: \.overexpose),
+        .init(key: "push", range: -1...2, home: 0, help: "push development in stops: greyer, flatter shadows. Below 0 (pull): deeper blacks and slightly stronger grain. Overall brightness stays.", path: \.push),
         .init(key: "brightness", range: -1.5...1.5, home: 0, help: "print brightness in stops, after the film. Positive is brighter.", path: \.printExposure),
         .init(key: "contrast", range: 0.6...1.5, home: 1, help: "print contrast multiplier.", path: \.contrast),
         .init(key: "highlights", range: -1.5...1.5, home: 0, help: "stops. Negative recovers skies, positive opens them.", path: \.highlights),
@@ -59,6 +61,7 @@ public struct Recipe: Codable, Equatable, Sendable {
         photo = try c.decode(Int.self, forKey: Key("photo")); stock = try c.decode(String.self, forKey: Key("stock"))
         paper = try c.decodeIfPresent(String.self, forKey: Key("paper")) ?? paper
         format = try c.decodeIfPresent(String.self, forKey: Key("format")) ?? format
+        raw = try c.decodeIfPresent(String.self, forKey: Key("raw"))
         sees = try c.decodeIfPresent(String.self, forKey: Key("sees")) ?? ""
         why = try c.decodeIfPresent(String.self, forKey: Key("why")) ?? ""
         for k in Self.controls { if let v = try c.decodeIfPresent(Double.self, forKey: Key(k.key)) { numbers[k.key] = v } }
@@ -67,6 +70,7 @@ public struct Recipe: Codable, Equatable, Sendable {
         var c = e.container(keyedBy: Key.self)
         try c.encode(photo, forKey: Key("photo")); try c.encode(sees, forKey: Key("sees")); try c.encode(why, forKey: Key("why"))
         try c.encode(stock, forKey: Key("stock")); try c.encode(paper, forKey: Key("paper")); try c.encode(format, forKey: Key("format"))
+        try c.encodeIfPresent(raw, forKey: Key("raw"))
         for k in Self.controls { try c.encode((value(k) * 1000).rounded() / 1000, forKey: Key(k.key)) }
     }
     /// A control's value, held inside its range.
@@ -82,6 +86,10 @@ public struct Recipe: Codable, Equatable, Sendable {
         guard let size = FilmFormat(rawValue: format) else { throw EngineError("Photo \(photo): there is no film size called “\(format)”.") }
         var s = base
         s.stock = film; s.paperID = paper; s.format = size
+        if let raw {
+            guard let mode = RawMode(rawValue: raw) else { throw EngineError("Photo \(photo): there is no RAW mode called “\(raw)”.") }
+            s.rawMode = mode
+        }
         for c in Self.controls { s[keyPath: c.path] = value(c) }
         return s
     }
@@ -138,6 +146,8 @@ public struct Plan: Codable, Equatable, Sendable {
 /// What Crystalline can measure about a photo, to go with looking at it.
 public struct PhotoReading: Sendable {
     public var isRaw: Bool
+    /// How the RAW was read for these measurements.
+    public var rawMode: RawMode
     public var width: Int, height: Int
     /// Stops the automatic meter adds.
     public var meter: Double
@@ -146,8 +156,9 @@ public struct PhotoReading: Sendable {
     /// Share of the frame brighter than film white and darker than film black.
     public var bright: Double, dark: Double
 
-    public init(_ loader: PhotoLoader) throws {
-        let scene = try loader.scene(DevelopSettings(), maxLong: 400)
+    public init(_ loader: PhotoLoader, raw: RawMode = .linear) throws {
+        var s = DevelopSettings(); s.rawMode = raw
+        let scene = try loader.scene(s, maxLong: 400)
         let (px, w, h) = try GPU.shared.get().pixels(scene.image, long: 400)
         let k = exp2(scene.meter)
         var stops = [Double](); stops.reserveCapacity(w * h)
@@ -158,14 +169,14 @@ public struct PhotoReading: Sendable {
         stops.sort()
         func q(_ f: Double) -> Double { stops[min(stops.count - 1, Int(f * Double(stops.count)))] }
         loader.forget()
-        isRaw = loader.isRaw; width = Int(loader.nativeSize.width); height = Int(loader.nativeSize.height); meter = scene.meter
+        isRaw = loader.isRaw; rawMode = raw; width = Int(loader.nativeSize.width); height = Int(loader.nativeSize.height); meter = scene.meter
         shadows = q(0.05); middle = q(0.5); highlights = q(0.95)
         bright = Double(stops.filter { $0 > 2.5 }.count) / Double(stops.count); dark = Double(stops.filter { $0 < -5 }.count) / Double(stops.count)
     }
 
     public var text: String {
         String(format: "%@, %d×%d. After metering (%+.1f stops), shadows sit at %+.1f, the middle at %+.1f and highlights at %+.1f stops from middle grey. %.0f%% of the frame is near white, %.0f%% near black.",
-               isRaw ? "RAW" : "finished JPEG or similar, so it already has a camera look", width, height, meter, shadows, middle, highlights, bright * 100, dark * 100)
+               isRaw ? (rawMode == .linear ? "RAW" : "RAW finished by macOS first, so like a finished JPEG it already has a camera look") : "finished JPEG or similar, so it already has a camera look", width, height, meter, shadows, middle, highlights, bright * 100, dark * 100)
     }
 }
 

@@ -11,6 +11,15 @@ public enum WhiteBalanceMode: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// How a RAW file becomes a picture before any film. Finished pictures ignore it.
+public enum RawMode: String, Codable, CaseIterable, Sendable {
+    /// The sensor's own light, with nothing added.
+    case linear
+    /// Apple's finished look, with its tone curve, sharpening and local contrast.
+    case macos
+    public var title: String { self == .linear ? "Linear RAW" : "macOS RAW" }
+}
+
 public enum CropAspect: String, Codable, CaseIterable, Sendable {
     case original, r32, r43, r11, r169, pano
     public var title: String {
@@ -76,6 +85,7 @@ public struct DevelopSettings: Codable, Equatable, Sendable {
     public var stock: FilmStock = FilmStock.builtIn[0]
 
     // Camera
+    public var rawMode: RawMode = .linear
     public var whiteBalance: WhiteBalanceMode = .asShot
     public var temperature: Double = 5500
     public var tint: Double = 0
@@ -149,7 +159,7 @@ public struct DevelopSettings: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         func get<T: Decodable>(_ k: CodingKeys, _ into: inout T) { if let v = try? c.decode(T.self, forKey: k) { into = v } }
         stock = try c.decodeIfPresent(FilmStock.self, forKey: .stock) ?? stock
-        get(.whiteBalance, &whiteBalance); get(.temperature, &temperature); get(.tint, &tint)
+        get(.rawMode, &rawMode); get(.whiteBalance, &whiteBalance); get(.temperature, &temperature); get(.tint, &tint)
         get(.autoMeter, &autoMeter); get(.exposure, &exposure); get(.lightBoost, &lightBoost)
         get(.softLens, &softLens); get(.softness, &softness)
         get(.format, &format); get(.aspect, &aspect); get(.quarterTurns, &quarterTurns); get(.scanSize, &scanSize)
@@ -180,7 +190,7 @@ public struct DevelopSettings: Codable, Equatable, Sendable {
     /// Only what changes the decoded scene.
     public var sceneKey: DevelopSettings {
         var k = DevelopSettings()
-        k.whiteBalance = whiteBalance; k.autoMeter = autoMeter
+        k.rawMode = rawMode; k.whiteBalance = whiteBalance; k.autoMeter = autoMeter
         if whiteBalance == .custom { k.temperature = temperature; k.tint = tint }
         if whiteBalance == .film { k.stock.balance = stock.balance }
         k.aspect = aspect; k.quarterTurns = quarterTurns; k.scanSize = scanSize; k.second = second
@@ -193,7 +203,7 @@ public struct DevelopSettings: Codable, Equatable, Sendable {
     public var geometryKey: DevelopSettings {
         var k = sceneKey
         let d = DevelopSettings()
-        k.whiteBalance = d.whiteBalance; k.temperature = d.temperature; k.tint = d.tint; k.autoMeter = d.autoMeter
+        k.rawMode = d.rawMode; k.whiteBalance = d.whiteBalance; k.temperature = d.temperature; k.tint = d.tint; k.autoMeter = d.autoMeter
         k.stock.balance = d.stock.balance; k.second = nil; k.lensSoftness = 0
         return k
     }

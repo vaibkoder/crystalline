@@ -123,4 +123,33 @@ final class AppTests: XCTestCase {
         await wait(1) { false }
         XCTAssertEqual(brightness(m.proofs[film]), plain)
     }
+
+    /// The control shows only when a RAW is in the frame, and one photo's choice only reaches other RAWs.
+    func testRawModeStaysWithRawPhotos() async throws {
+        let m = try await model()
+        let raws = ["c.dng", "d.dng"].map { Self.dir.appendingPathComponent($0) }
+        for r in raws { try Data("not really a RAW".utf8).write(to: r) }
+        m.add(raws); let ids = m.photos.map(\.id); XCTAssertEqual(ids.count, 4)
+        func modes() -> [RawMode] { m.photos.map(\.settings.rawMode) }
+
+        m.selection = ids[0]; XCTAssertFalse(m.usesRaw)
+        m.addSecond(raws[0]); XCTAssertTrue(m.usesRaw, "the second exposure is a RAW"); m.undo(); XCTAssertFalse(m.usesRaw)
+        m.selection = ids[2]; XCTAssertTrue(m.usesRaw); XCTAssertEqual(m.settings.rawMode, .linear)
+
+        // Switching changes nothing else, and is one undo step.
+        m.settings.contrast = 1.3; m.settings.seed = 9
+        let before = m.settings
+        try await Task.sleep(for: .milliseconds(850))
+        m.settings.rawMode = .macos
+        var same = m.settings; same.rawMode = .linear; XCTAssertEqual(same, before)
+        m.undo(); XCTAssertEqual(m.settings, before); m.redo(); XCTAssertEqual(m.settings.rawMode, .macos)
+
+        m.applyToAll(); XCTAssertEqual(modes(), [.linear, .linear, .macos, .macos]); XCTAssertEqual(m.photos.map(\.settings.contrast), [1.3, 1.3, 1.3, 1.3])
+        m.selection = ids[0]; m.copySettings(); m.selection = ids[3]; m.pasteSettings()
+        XCTAssertEqual(m.settings.rawMode, .macos, "a finished picture has no say")
+        m.resetAll(); XCTAssertEqual(m.settings.rawMode, .linear)
+        m.selection = ids[2]; m.copySettings(); m.selection = ids[3]; m.pasteSettings(); XCTAssertEqual(m.settings.rawMode, .macos)
+        m.flush()
+        let again = AppModel(); again.add(raws); XCTAssertEqual(again.photos.map(\.settings.rawMode), [.macos, .macos])
+    }
 }

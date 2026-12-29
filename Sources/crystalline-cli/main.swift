@@ -18,11 +18,13 @@ func fail(_ m: String) -> Never { FileHandle.standardError.write(Data((m + "\n")
 let usage = """
 usage: crystalline-cli INPUT -o OUTPUT [--stock ID] [--paper ID] [--format half|full35|medium645|medium67|large45|pocket110]
                    [--size LONG_EDGE] [--settings FILE.json] [--set key=number ...]
-                   [--border edge|bleed|carrier] [--with SECOND_PHOTO] [--match PICTURE ...] [--soft 0-2] [--proof]
+                   [--border edge|bleed|carrier] [--with SECOND_PHOTO] [--match PICTURE ...] [--soft 0-2]
+                   [--raw linear|macos] [--proof]
        crystalline-cli --sheet INPUT ... -o OUTPUT      one photo on every film, or several on one contact sheet
        crystalline-cli --list
   --set accepts any number in the settings file, e.g. grainSize=1.5 halation=2 contrast=1.1
   --soft puts a diffusion filter on the lens; 1 is normal
+  --raw macos lets macOS finish a RAW before the film sees it; linear, the normal way, uses the sensor's own light
   --proof skips the crystals (fast, no grain)
 """
 var args = Array(CommandLine.arguments.dropFirst())
@@ -61,6 +63,7 @@ while !args.isEmpty {
     case "--border": guard let b = FilmBorder(rawValue: next()) else { fail("Unknown border.") }; settings.border = b
     case "--with": settings.second = SecondExposure(path: URL(fileURLWithPath: next()).path)
     case "--soft": guard let v = Double(next()), (0...2).contains(v) else { fail("--soft wants a number from 0 to 2") }; settings.lensSoftness = v
+    case "--raw": guard let r = RawMode(rawValue: next()) else { fail("--raw wants linear or macos") }; settings.rawMode = r
     case "--match": references.append(URL(fileURLWithPath: next()))
     case "--size": guard let n = Int(next()), (16...20000).contains(n) else { fail("--size wants a number of pixels from 16 to 20000") }; settings.scanSize = n
     case "--set":

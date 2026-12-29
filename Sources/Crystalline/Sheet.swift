@@ -57,7 +57,7 @@ final class SheetModel: ObservableObject {
         } else {
             for (n, p) in model.photos.enumerated() {
                 var s = p.settings
-                if mode == .oneFilm { let turns = s.quarterTurns; s = current.settings; s.quarterTurns = turns; s.second = nil }
+                if mode == .oneFilm { let turns = s.quarterTurns; let raw = s.rawMode; s = current.settings; s.quarterTurns = turns; s.second = nil; if !current.isRaw || !p.isRaw { s.rawMode = raw } }
                 frames.append((SheetFrame(id: p.id.uuidString, url: p.url, settings: s, number: n + 1), p.id, nil))
             }
         }

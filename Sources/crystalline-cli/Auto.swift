@@ -8,19 +8,22 @@ enum Auto {
     Let an AI develop photos:
            crystalline-cli auto PHOTO_OR_FOLDER ... -o FOLDER [--look "TEXT"] [--like PICTURE ...]
                    [--film ID ...] [--border edge|bleed|carrier] [--size LONG_EDGE] [--as jpeg|heic|png|tiff]
-                   [--reviews 0-3] [--plan-only] [--no-taste] [--ai claude|api] [--model NAME]
+                   [--raw linear|macos] [--reviews 0-3] [--plan-only] [--no-taste] [--ai claude|api] [--model NAME]
            crystalline-cli taste ["A PREFERENCE TO REMEMBER"]
       Reduced copies of the photos and of --like pictures, a small full-size piece of each test print, your taste, and your
       saved films' names and descriptions go to Claude. --no-taste leaves out your taste and films.
       File names, places and other metadata are never sent.
     Let an AI agent, or a person, write the recipes:
-           crystalline-cli look PHOTO_OR_FOLDER ... -o FOLDER [--look "TEXT"]   previews, instructions and a plan.json to fill in
-           crystalline-cli develop PLAN.json -o FOLDER [--preview]              develop the plan; --preview makes quick comparisons only
+           crystalline-cli look PHOTO_OR_FOLDER ... -o FOLDER [--look "TEXT"] [--raw linear|macos]
+                   previews, instructions and a plan.json to fill in
+           crystalline-cli develop PLAN.json -o FOLDER [--preview] [--raw linear|macos]
+                   develop the plan; --preview makes quick comparisons only
+      --raw macos lets macOS finish RAW photos before the film sees them. The plan remembers it.
     """
 
     struct Options {
         var inputs: [String] = [], out: URL?, look = "", likes: [URL] = [], films: [String] = [], base = DevelopSettings(), export = ExportOptions()
-        var reviews = 1, planOnly = false, taste = true, ai: String?, model: String?, preview = false
+        var raw: RawMode?, reviews = 1, planOnly = false, taste = true, ai: String?, model: String?, preview = false
     }
 
     static func run(_ command: String, _ args: [String]) throws {
@@ -48,6 +51,7 @@ enum Auto {
             case "--border": let v = try next(); guard let b = FilmBorder(rawValue: v) else { throw bad(v) }; o.base.border = b
             case "--size": let v = try next(); guard let n = Int(v), n >= 200, n <= 20000 else { throw bad(v) }; o.base.scanSize = n
             case "--as": let v = try next(); guard let f = ExportFormat(rawValue: v) else { throw bad(v) }; o.export.format = f
+            case "--raw": let v = try next(); guard let r = RawMode(rawValue: v) else { throw bad(v) }; o.raw = r
             case "--reviews": let v = try next(); guard let n = Int(v), (0...3).contains(n) else { throw bad(v) }; o.reviews = n
             case "--ai": let v = try next(); guard ["claude", "api"].contains(v) else { throw bad(v) }; o.ai = v
             case "--model": o.model = try next()
@@ -83,7 +87,7 @@ enum Auto {
         if files.count > 200 { throw EngineError("That's \(files.count) photos. Do 200 or fewer at a time.") }
         var out: [AutoDevelop.Shot] = [], failed = 0
         for f in files {
-            do { out.append(try AutoDevelop.Shot(number: out.count + 1, url: f)) } catch { failed += 1; warn("Skipped \(f.lastPathComponent): \(error.localizedDescription)") }
+            do { out.append(try AutoDevelop.Shot(number: out.count + 1, url: f, raw: o.raw ?? .linear)) } catch { failed += 1; warn("Skipped \(f.lastPathComponent): \(error.localizedDescription)") }
         }
         if out.isEmpty { throw EngineError("None of the photos could be opened.") }
         return (out, failed)
@@ -127,7 +131,7 @@ enum Auto {
     }
 
     static func describe(_ url: URL, _ r: Recipe, _ stocks: [FilmStock]) {
-        print("\(url.lastPathComponent): \(stocks.first { $0.id == r.stock }?.name ?? r.stock)\(r.paper == "scan" ? "" : ", \(r.paper) paper")\(r.summary.isEmpty ? "" : ", " + r.summary)")
+        print("\(url.lastPathComponent): \(stocks.first { $0.id == r.stock }?.name ?? r.stock)\(r.paper == "scan" ? "" : ", \(r.paper) paper")\(r.raw == RawMode.macos.rawValue ? ", macOS RAW" : "")\(r.summary.isEmpty ? "" : ", " + r.summary)")
         if !r.why.isEmpty { print("    \(r.why.plainLine)") }
     }
 
@@ -169,7 +173,8 @@ enum Auto {
         for l in o.likes { let u = free(out, "liked", "jpg"); try Preview.jpeg(Preview.original(l, long: 900)).write(to: u); text += "- \(u.lastPathComponent): a picture whose look they like. It gets no recipe.\n" }
         text += "\nControls:\n" + Recipe.controls.map { "- \($0.key): \($0.range.lowerBound) to \($0.range.upperBound), normally \($0.home). \($0.help)" }.joined(separator: "\n")
         text += "\n- format: \(FilmFormat.allCases.map(\.rawValue).joined(separator: ", ")). Smaller film shows more grain.\n"
-        let plan = try save(Plan(look: "", recipes: photos.map { Recipe(photo: $0.number, stock: b.stocks[0].id) }, files: photos.map(\.url.path)), in: out)
+        if photos.contains(where: { $0.raw != nil }) { text += "- raw: how a RAW photo is read, `linear` or `macos`. The measurements above were made this way, so keep it.\n" }
+        let plan = try save(Plan(look: "", recipes: photos.map { var r = Recipe(photo: $0.number, stock: b.stocks[0].id); r.raw = $0.raw; return r }, files: photos.map(\.url.path)), in: out)
         text += "\nWhat to do: open every photo, then edit \(plan.lastPathComponent), keeping `files` as it is. Try it with `\"\(program)\" develop \"\(plan.path)\" -o \"\(out.path)\" --preview`, open the comparison (original, print, and a piece at full size to judge grain), and correct the recipes. Then run it without `--preview`.\n"
         let u = free(out, "brief", "md"); try text.write(to: u, atomically: true, encoding: .utf8)
         print("Read \(u.path), look at the photos beside it, then edit \(plan.path)"); if failed > 0 { exit(1) }
@@ -177,12 +182,13 @@ enum Auto {
 
     static func develop(_ o: Options, _ out: URL) throws {
         guard o.inputs.count == 1 else { throw EngineError("Give me one plan.json.\n\(usage)") }
-        let plan: Plan
+        var plan: Plan
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: o.inputs[0])) else { throw EngineError("I can't open \(o.inputs[0]).") }
         do { plan = try JSONDecoder().decode(Plan.self, from: data) } catch { throw EngineError("\(o.inputs[0]) isn't a plan I can read: \(explain(error))") }
         guard let files = plan.files, !files.isEmpty else { throw EngineError("The plan has no list of files.") }
+        if let r = o.raw { for i in plan.recipes.indices { plan.recipes[i].raw = r.rawValue } }
         let stocks = FilmStock.builtIn + Taste.customStocks(), good = try plan.checked(for: 1...files.count, stocks: stocks)
-        let photos = try files.enumerated().map { try AutoDevelop.Shot(number: $0.offset + 1, url: URL(fileURLWithPath: $0.element)) }
+        let photos = try zip(files, good.recipes).map { try AutoDevelop.Shot(number: $1.photo, url: URL(fileURLWithPath: $0), raw: $1.raw.flatMap(RawMode.init) ?? .linear) }
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         try finish(good, photos, stocks, o, out)
     }

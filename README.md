@@ -41,8 +41,13 @@ Print the frame with its edge markings, through the sprocket holes, or in a file
 ### And more
 
 - **Files:** iPhone DNG and ProRAW, other RAW formats macOS can decode, HEIC, JPEG, PNG and TIFF
+- **Two ways to read a RAW:** Linear RAW, the normal one, gives the film the sensor's own light without Apple's tone curve, sharpening or local contrast. macOS RAW lets Apple finish the photo first and then puts the film on top, like converting it to a TIFF and opening that. It can keep more of a bright sky and open up the shadows, depending on the film and settings. The switch is under Advanced, at the bottom of the controls
+
+  ![The same photo on the same film twice: with Linear RAW the sky on the left is close to white, and with macOS RAW its clouds show](docs/images/raw-modes.jpg)
+
 - **Match a picture:** drop in a picture you like, and Crystalline finds the closest film and adjusts it
 - **Double exposures and light leaks,** added as light before development
+- **Explained as you go:** rest the pointer on any control to see what it does, and how it differs from similar ones
 - **Your own films:** adjust grain, halation, development, colour and paper, then save the result and share it as a small file
 - **Export** to JPEG, HEIC, 16-bit PNG or 16-bit TIFF. Exports keep the camera model, date and exposure, and leave out the location unless you switch it on
 - **From the command line,** or with an AI choosing the settings (below)
@@ -76,6 +81,7 @@ The build script above makes `crystalline-cli` too. `-o` replaces an existing fi
 .build/release/crystalline-cli photo.dng -o print.jpg --match liked.jpg    # borrow a picture's look
 .build/release/crystalline-cli photo.dng -o print.jpg --with other.dng --border edge
 .build/release/crystalline-cli photo.dng -o print.jpg --soft 1              # soft lens, 0 to 2
+.build/release/crystalline-cli photo.dng -o print.jpg --raw macos           # let macOS finish the RAW first
 ```
 
 `--list` shows the films and papers, and `--help` shows every option. `--settings file.json` loads a full set of adjustments. The other options go on top of it.
@@ -96,6 +102,7 @@ Claude looks at every photo and picks one look for the set. Then it chooses the 
 - `.build/release/crystalline-cli taste "warm skin, never faded blacks"` saves a lasting preference. Adjustments you have made in the app count as well, and films you saved there can be chosen. `--no-taste` ignores all three.
 - `--like PICTURE` shows Claude a picture whose look you like. `--film ID` limits the choice of films.
 - `--plan-only` stops before exporting. `--reviews 0` skips the check, and up to 3 checks harder.
+- `--raw macos` lets macOS finish RAW photos before the film sees them. The plan remembers it.
 - `--size`, `--border` and `--as heic` set how the photos are exported.
 
 If [Claude Code](https://code.claude.com) is installed, this uses its `claude` command with the sign-in you already have (`claude auth login`). Claude gets no tools and none of your Claude Code setup. Without Claude Code, or with `--ai api`, it uses `ANTHROPIC_API_KEY`, which is billed to that account. `--model` picks a model. The default for the API, Claude Opus 5.6, needs 30-day data retention.
@@ -122,7 +129,7 @@ To use another AI agent, or do it by hand:
 | Stage | What happens |
 |---|---|
 | Lens | With the soft lens on, a small part of the light spreads close by and across the frame. |
-| Expose | The RAW is decoded to linear light. Each layer's spectral sensitivity decides how much of it that layer sees. |
+| Expose | The RAW is decoded to linear light. With macOS RAW, and with JPEGs and other finished pictures, some of the contrast already in the picture is taken back out first. Each layer's spectral sensitivity decides how much of it that layer sees. |
 | Halation | Light crosses the clear base and reflects off the back. Fresnel reflection sets how much returns and where, which gives the ring its size. |
 | Chemistry | Developing one area holds back its neighbours and the other layers. This makes colours purer and edges crisper. |
 | Crystals | Crystals are drawn per square micron with a Poisson count. One that catches four or more photons develops. Fast and slow crystals together give the film its latitude. |

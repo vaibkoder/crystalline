@@ -8,8 +8,9 @@ private extension CIRenderDestination {
     func linear() -> CIRenderDestination { colorSpace = GPU.linearP3; return self }
 }
 
-/// Reads RAW (including iPhone Bayer DNG and ProRAW) and ordinary image files
-/// into linear light, without Apple's tone curve, sharpening or local contrast.
+/// Reads RAW (including iPhone Bayer DNG and ProRAW) and ordinary image files into linear light.
+/// A RAW comes without Apple's tone curve, sharpening or local contrast, unless the settings ask
+/// for macOS RAW: then Apple finishes it first, and from there on it is treated like any finished picture.
 public final class PhotoLoader {
     public let url: URL
     public let isRaw: Bool
@@ -72,6 +73,8 @@ public final class PhotoLoader {
 
     private var second: PhotoLoader?
     private var decoded: (key: String, image: CIImage)?
+    /// The RAW as macOS finishes it, no longer than `limit`. Beside `decoded`, so switching modes is quick.
+    private var finished: (limit: Int?, image: CGImage)?
 
     /// The whole scene: first photo, optional second exposure, and the film around them.
     /// `maxLong` caps the photo's size (for thumbnails). `strip` places it on a contact strip.
@@ -87,7 +90,7 @@ public final class PhotoLoader {
     }
 
     /// Lets go of full-size pictures kept for speed. They come back when needed.
-    public func forget() { decoded = nil; second = nil }
+    public func forget() { decoded = nil; finished = nil; second = nil }
 
     private func whole(_ s: DevelopSettings, maxLong: Int?, strip: FilmFrame.Strip?) throws -> Scene {
         let keep = s.second != nil || strip != nil || s.softLens
@@ -95,7 +98,7 @@ public final class PhotoLoader {
         if let x = s.second {
             let url = URL(fileURLWithPath: x.path)
             if second?.url != url { second = try PhotoLoader(url: url) }
-            var plain = DevelopSettings(); plain.autoMeter = s.autoMeter
+            var plain = DevelopSettings(); plain.autoMeter = s.autoMeter; plain.rawMode = s.rawMode
             let size = image.extent.size
             let (b, meterB) = try second!.single(plain, maxLong: Int(max(size.width, size.height)), keep: true)
             image = PhotoLoader.combine(image, b, x, gain: exp2(meterB - meter))
@@ -142,6 +145,31 @@ public final class PhotoLoader {
         return out
     }
 
+    /// What macOS makes of the RAW with its own settings: the same pixels as a 16-bit Display P3 TIFF of it.
+    /// Always worked out at full size, because Apple's sharpening and local contrast change with the size,
+    /// and a preview should have the export's tones.
+    private func finish(maxLong: Int?) throws -> CIImage {
+        let long = Int(max(nativeSize.width, nativeSize.height)), limit = maxLong.flatMap { $0 * 2 < long ? $0 * 2 : nil }
+        if let f = finished, f.limit == limit { return CIImage(cgImage: f.image) }
+        finished = nil
+        let ci = try GPU.shared.get().ci, failure = EngineError("macOS couldn't develop \(url.lastPathComponent).")
+        func fixed(_ i: CIImage) throws -> CGImage {
+            guard let c = ci.createCGImage(i, from: i.extent.integral, format: .RGBA16, colorSpace: CGColorSpace(name: CGColorSpace.displayP3)!) else { throw failure }
+            return c
+        }
+        // The pool lets go of the full-size picture at once when only a small one is kept.
+        let image = try autoreleasepool {
+            guard let out = CIRAWFilter(imageURL: url)?.outputImage else { throw failure }
+            let whole = try fixed(out)
+            guard let limit else { return whole }
+            let full = CIImage(cgImage: whole), e = full.extent, k = Double(limit) / Double(max(whole.width, whole.height))
+            return try fixed(full.clampedToExtent().applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
+                .cropped(to: CGRect(x: 0, y: 0, width: (e.width * k).rounded(.down), height: (e.height * k).rounded(.down))))
+        }
+        finished = (limit, image)
+        return CIImage(cgImage: image)
+    }
+
     private static func decode(_ photo: CIImage) throws -> CIImage {
         var image = photo
         let long = max(image.extent.width, image.extent.height)
@@ -164,7 +192,8 @@ public final class PhotoLoader {
     /// One photo cropped, turned and scaled, plus the meter reading in stops.
     private func single(_ s: DevelopSettings, maxLong: Int?, keep: Bool) throws -> (image: CIImage, meter: Double) {
         var image: CIImage
-        if let raw {
+        let linear = raw != nil && s.rawMode == .linear
+        if linear, let raw {
             let long = max(nativeSize.width, nativeSize.height)
             raw.scaleFactor = 1
             if let maxLong, Double(maxLong) * 2 < long { raw.scaleFactor = Float(Double(maxLong) * 2 / long) }
@@ -178,7 +207,7 @@ public final class PhotoLoader {
         } else {
             // A finished picture already has a camera's contrast; take most of it back out
             // so the film doesn't add its own on top.
-            image = bitmap!.applyingFilter("CIColorClamp").applyingFilter("CIGammaAdjust", parameters: ["inputPower": PhotoLoader.bitmapGamma])
+            image = try (bitmap ?? finish(maxLong: maxLong)).applyingFilter("CIColorClamp").applyingFilter("CIGammaAdjust", parameters: ["inputPower": PhotoLoader.bitmapGamma])
             let kelvin: Double? = s.whiteBalance == .custom ? s.temperature : (s.whiteBalance == .film ? s.stock.balance : nil)
             if let kelvin {
                 image = image.applyingFilter("CITemperatureAndTint", parameters: [
@@ -188,12 +217,12 @@ public final class PhotoLoader {
         }
         // RAW is always decoded 1:1 before anything else touches it. Letting Core Image fold
         // scaling into the decode misplaces whole tiles of large (48 MP) files.
-        if raw != nil || keep {
+        if linear || (keep && raw == nil) {
             let balance = s.whiteBalance == .custom ? "\(s.temperature)/\(s.tint)" : (s.whiteBalance == .film ? "\(s.stock.balance)" : "")
             image = try cached(image, key: "\(s.whiteBalance)\(balance)\(raw?.scaleFactor ?? 1)", keep: keep || image.extent.width * image.extent.height < 3e7)
         }
         image = PhotoLoader.framed(image, s, maxLong: maxLong)
-        return (image, s.autoMeter ? try meter(image, key: "\(s.whiteBalance)\(s.whiteBalance == .custom ? "\(s.temperature)/\(s.tint)" : s.stock.balance.description)\(s.aspect)\(((s.quarterTurns % 4) + 4) % 4)") : (isRaw ? 0 : PhotoLoader.bitmapStops))
+        return (image, s.autoMeter ? try meter(image, linear: linear, key: "\(linear)\(s.whiteBalance)\(s.whiteBalance == .custom ? "\(s.temperature)/\(s.tint)" : s.stock.balance.description)\(s.aspect)\(((s.quarterTurns % 4) + 4) % 4)") : (linear ? 0 : PhotoLoader.bitmapStops))
     }
 
     /// Turned, cropped and scaled, with its corner at zero.
@@ -248,7 +277,7 @@ public final class PhotoLoader {
 
     /// Centre-weighted log-average meter, pulled part-way towards mid grey so
     /// night stays dark and snow stays bright.
-    private func meter(_ image: CIImage, key: String) throws -> Double {
+    private func meter(_ image: CIImage, linear: Bool, key: String) throws -> Double {
         if let m = meterCache[key] { return m }
         let gpu = try GPU.shared.get()
         let n = 48
@@ -269,7 +298,7 @@ public final class PhotoLoader {
         } }
         let average = sum / weight
         // The camera already exposed a finished picture, so only nudge those.
-        let m = isRaw ? min(4, max(-2, 0.75 * (log2(0.16) - average)))
+        let m = linear ? min(4, max(-2, 0.75 * (log2(0.16) - average)))
             : PhotoLoader.bitmapStops + min(0.7, max(-0.7, 0.3 * (log2(0.16) - PhotoLoader.bitmapStops - average)))
         meterCache[key] = m
         return m

@@ -230,12 +230,14 @@ struct ExportSheet: View {
             Text("Export").font(.headline)
             Form {
                 Picker("Format", selection: $model.exportOptions.format) { ForEach(ExportFormat.allCases, id: \.self) { Text($0.title).tag($0) } }
+                    .help("JPEG and HEIC are small and easy to share. PNG and TIFF are much bigger and keep every tone for more editing.")
                 if [.jpeg, .heic].contains(model.exportOptions.format) {
-                    Slider(value: $model.exportOptions.quality, in: 0.5...1) { Text("Quality") }
+                    Slider(value: $model.exportOptions.quality, in: 0.5...1) { Text("Quality") }.help("Higher keeps more of the grain and makes a bigger file.")
                 }
                 Picker("Colour", selection: $model.exportOptions.displayP3) { Text("Display P3").tag(true); Text("sRGB").tag(false) }
-                Toggle("Keep camera details", isOn: $model.exportOptions.keepMetadata)
-                Toggle("Include location", isOn: $model.exportOptions.keepLocation).disabled(!model.exportOptions.keepMetadata)
+                    .help("Display P3 has richer colours and suits Apple screens. sRGB is the safe choice for older screens and some websites and print shops.")
+                Toggle("Keep camera details", isOn: $model.exportOptions.keepMetadata).help("Keeps the date, camera, lens and exposure from the original photo.")
+                Toggle("Include location", isOn: $model.exportOptions.keepLocation).help("Keeps where the photo was taken. Leave it off if you're sharing it publicly.").disabled(!model.exportOptions.keepMetadata)
             }
             HStack {
                 if model.photos.count > 1 { Button("Export All \(model.photos.count)…") { model.export(.all) } }
